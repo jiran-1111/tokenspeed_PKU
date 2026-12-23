@@ -533,7 +533,8 @@ def causal_conv1d_fn(
         assert (dim, width) == weight.shape
         assert is_channel_last, "Need to run in channel-last layout"
 
-    grid = (batch_ptr.numel(), triton.cdiv(dim, 256))
+    tile_n = 64 if x.device.type == "npu" else 256
+    grid = (batch_ptr.numel(), triton.cdiv(dim, tile_n))
     _causal_conv1d_fwd_kernel[grid](
         # Pointers to matrices
         x,
@@ -574,7 +575,7 @@ def causal_conv1d_fn(
         USE_PAD_SLOT=pad_slot_id is not None,
         NP2_STATELEN=np2_statelen,
         BLOCK_M=prefill_metadata.block_m,
-        BLOCK_N=256,
+        BLOCK_N=tile_n,
         num_stages=2,
         ENABLE_PDL=enable_pdl,
         **({"launch_pdl": True} if enable_pdl else {}),
@@ -826,9 +827,7 @@ def _causal_conv1d_update_kernel(
 
         if SILU_ACTIVATION:
             acc = acc / (1 + tl.exp(-acc))
-        mask_1d = (idx_token < seqlen) & (
-            idx_feats < dim
-        )  # token-index  # feature-index
+        mask_1d = (idx_feats < dim) & (idx_token < seqlen)
         o_ptrs = (
             o_ptr
             + (idx_seq) * stride_o_seq

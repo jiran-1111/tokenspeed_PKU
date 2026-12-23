@@ -468,6 +468,29 @@ def triton_gdn_decode_step(
     always updated: to ``output_state_indices`` when given, else back to
     ``initial_state_indices`` in place.
     """
+    if q.device.type == "npu" and q.shape[1] == 1:
+        # Gather before writing, including when source and destination differ.
+        src = initial_state_indices.reshape(-1).long()
+        dst = src if output_state_indices is None else output_state_indices.reshape(-1).long()
+        state = initial_state.index_select(0, src.clamp_min(0)).float()
+        state = torch.where((src >= 0)[:, None, None, None], state, 0.)
+        heads = v.shape[2]
+        def expand(x):
+            x = x[:, 0].float()
+            if use_qk_l2norm:
+                x = x * (x.square().sum(-1, keepdim=True) + 1e-6).rsqrt()
+            return x.repeat_interleave(heads // x.shape[1], dim=1)
+        query, key = expand(q), expand(k)
+        gate = -A_log.float().reshape(1, heads).exp() * torch.nn.functional.softplus(
+            a.float().reshape(-1, heads) + dt_bias.float().reshape(1, heads))
+        state = state * gate.exp()[:, :, None, None]
+        delta = (v[:, 0].float() - (state * key.unsqueeze(-2)).sum(-1))
+        delta = delta * b.float().reshape(-1, heads, 1).sigmoid()
+        state = state + delta.unsqueeze(-1) * key.unsqueeze(-2)
+        valid = dst >= 0
+        initial_state.index_copy_(0, dst[valid], state[valid].to(initial_state.dtype))
+        result = (state * query.unsqueeze(-2)).sum(-1)
+        return (result * (q.shape[-1] ** -0.5 if scale is None else scale)).to(q.dtype)[:, None]
     return _launch_fused_gdn_decode_update(
         q,
         k,

@@ -52,7 +52,7 @@ def chunk_gated_delta_rule_fwd(
     cu_seqlens: torch.LongTensor | None = None,
     return_h: bool = False,
 ):
-    chunk_size = 32 if k.device.type == "npu" else CHUNK_SIZE
+    chunk_size = 16 if k.device.type == "npu" else CHUNK_SIZE
     q_compute, k_compute, v_compute = q, k, v
     beta_compute, initial_state_compute = beta, initial_state
     if k.device.type == "npu":

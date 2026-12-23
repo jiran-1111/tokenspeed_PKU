@@ -21,7 +21,10 @@
 """Single import boundary for the Triton-Ascend distribution."""
 
 import triton
-from tokenspeed_triton import profiler as proton
+try:
+    from tokenspeed_triton import profiler as proton
+except ImportError:
+    proton = None
 from triton import language as tl
 from triton.language.extra import libdevice
 
@@ -32,6 +35,9 @@ def _unsupported_pdl_noop():
     pass
 
 
+if not hasattr(tl.extra, "cuda"):
+    from types import SimpleNamespace
+    tl.extra.cuda = SimpleNamespace()
 if not hasattr(tl.extra.cuda, "gdc_wait"):
     tl.extra.cuda.gdc_wait = _unsupported_pdl_noop
 if not hasattr(tl.extra.cuda, "gdc_launch_dependents"):
